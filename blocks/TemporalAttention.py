@@ -1,38 +1,33 @@
 import torch
 import torch.nn as nn
 
-
-class TemporalAttention(nn.Module):
+class TemporalAttentionMLP(nn.Module):
     """
-    Temporal (column-wise) attention mechanism.
+    Stronger Temporal Attention using MLP (non-linear scoring).
 
-    Computes attention weights over the sequence dimension (image width)
-    and returns a weighted context vector.
-
-    Input shape : (B, T, H)
+    Input : (B, T, H)
     Output:
-        context        : (B, H)
-        attention_wts  : (B, T)
+        context : (B, H)
+        weights : (B, T)
     """
 
-    def __init__(self, hidden_size: int):
+    def __init__(self, hidden_size: int, attn_hidden: int = None):
         super().__init__()
-        self.score = nn.Linear(hidden_size, 1, bias=False)
+
+        if attn_hidden is None:
+            attn_hidden = hidden_size // 2  # good default
+
+        self.attn_mlp = nn.Sequential(
+            nn.Linear(hidden_size, attn_hidden),
+            nn.ReLU(),
+            nn.Linear(attn_hidden, 1)
+        )
+
 
     def forward(self, x):
-        """
-        Args:
-            x: Tensor of shape (batch_size, seq_len, hidden_size)
+        # x: (B, T, H)
+        scores = self.attn_mlp(x)              # (B, T, 1)
+        weights = torch.softmax(scores, dim=1) # (B, T, 1)
+        context = torch.sum(weights * x, dim=1)  # (B, H)
 
-        Returns:
-            context: Tensor of shape (batch_size, hidden_size)
-            weights: Tensor of shape (batch_size, seq_len)
-        """
-        # Attention scores
-        scores = self.score(x)                  # (B, T, 1)
-        weights = torch.softmax(scores, dim=1)  # (B, T, 1)
-
-        # Weighted sum
-        context = torch.sum(weights * x, dim=1) # (B, H)
-
-        return context, weights.squeeze(-1)
+        return context, weights.squeeze(-1)    # (B, H), (B, T)

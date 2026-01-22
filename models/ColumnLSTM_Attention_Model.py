@@ -2,68 +2,48 @@ import torch
 import torch.nn as nn
 
 from blocks.ColumnLSTM import ColumnLSTM
-from blocks.TemporalAttention import TemporalAttention
+from blocks.TemporalAttention import TemporalAttentionMLP
 
 
 class ColumnLSTM_Attention_Model(nn.Module):
-    """
-    Column-wise LSTM with Temporal Attention for image-based classification.
+    def __init__(self, image_height=80, image_channels=3, hidden_size=36,
+                 num_classes=3, num_layers=1, dropout=0.2,
+                 attn_hidden=None, bidirectional=True):
 
-    Pipeline:
-        Input Image
-            ↓
-        ColumnLSTM (column-wise sequence modeling)
-            ↓
-        Temporal Attention (column importance weighting)
-            ↓
-        Fully Connected Classifier
-    """
-
-    def __init__(
-        self,
-        image_height: int = 80,
-        image_channels: int = 3,
-        hidden_size: int = 36,
-        num_classes: int = 3,
-        num_layers: int = 1,
-        dropout: float = 0.2
-    ):
         super().__init__()
 
+        self.bidirectional = bidirectional  # <-- important
+
+        # -------- Feature extractor --------
         self.feature_extractor = ColumnLSTM(
             image_height=image_height,
             image_channels=image_channels,
             hidden_size=hidden_size,
             num_layers=num_layers,
-            dropout=dropout
+            dropout=dropout,
+            bidirectional=bidirectional      # pass to ColumnLSTM
         )
 
-        self.attention = TemporalAttention(hidden_size=hidden_size)
+        lstm_out_size = hidden_size * (2 if self.bidirectional else 1)  # <-- use self.bidirectional
 
+        # -------- Strong Attention --------
+        self.attention = TemporalAttentionMLP(
+            hidden_size=lstm_out_size,
+            attn_hidden=attn_hidden
+        )
+
+        # -------- Classifier --------
         self.dropout = nn.Dropout(dropout)
-        self.classifier = nn.Linear(hidden_size, num_classes)
+        self.classifier = nn.Linear(lstm_out_size, num_classes)
+
 
     def forward(self, x):
         """
-        Args:
-            x: Tensor of shape (B, C, H, W)
-
-        Returns:
-            logits: Tensor of shape (B, num_classes)
+        x: (B, C, H, W)
         """
-        features = self.feature_extractor(x)        # (B, W, hidden)
+        features = self.feature_extractor(x)          # (B, W, H)
         context, attn_weights = self.attention(features)
         context = self.dropout(context)
         logits = self.classifier(context)
-        return logits
 
-
-# --------------------------------------------------
-# Usage example
-# --------------------------------------------------
-if __name__ == "__main__":
-    model = ColumnLSTM_Attention_Model()
-    image = torch.randn(8, 3, 80, 50)
-    output = model(image)
-
-    print("Output shape:", output.shape)
+        return logits, attn_weights
